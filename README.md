@@ -1,48 +1,66 @@
 # Mythic+ Warcraft Logs Coach (`mplus-coach`)
 
-A portable **World of Warcraft Mythic+ AI Coaching Skill**, **Interactive Log Inspector UI**, and **UI Builder Prompt** powered by the **Warcraft Logs GraphQL API v2** and **MCP**.
+A **World of Warcraft Mythic+ AI Coaching Agent** built on the **Google Agent Development Kit (ADK)**, paired with a portable **Agent Skill** (`mplus-wcl-coach/`) and an **Interactive MCP App UI** (`mplus-coach-app/`) powered by the **Warcraft Logs GraphQL API v2**.
 
-Works with **Claude Code**, **Codex**, **Cursor**, **OpenCode**, **Windsurf**, and **Google Antigravity**.
-
----
-
-## Quick Download
-
-Download the ready-to-drop portable bundle (skill + UI builder prompt + optional MCP wrapper):
-- **[downloads/mplus-wcl-coach-portable.zip](downloads/mplus-wcl-coach-portable.zip)**
+Use it **locally in 60 seconds** (zero GCP infrastructure required — defaults to local SQLite sessions/memory and built-in synthetic demo logs if WCL credentials are unset), drop the skill into **Claude Code / Codex / Cursor / Antigravity**, or deploy the full enterprise stack to **Vertex AI Agent Engine / Cloud Run** with Terraform.
 
 ---
 
-## Repository Structure
+## Architecture Overview
 
 ```text
-mplus-coach/
-├── README.md
-├── UI_BUILDER_PROMPT.md                    # Copy-paste prompt to build the M+ Coach UI in any harness
-├── downloads/
-│   └── mplus-wcl-coach-portable.zip        # Single-file portable bundle
-├── mplus-wcl-coach/                        # Agent Skill (drop into your harness's skills folder)
-│   ├── SKILL.md
-│   └── references/
-│       ├── data-ingestion.md
-│       └── coaching-rubrics.md
-├── scripts/
-│   └── warcraftlogs-mcp-wrapper.mjs        # Optional stdio proxy for MCP clients that ignore structuredContent
-└── mplus-coach-app/                        # Reference MCP App UI (side-pane / sidebar log & player picker)
-    ├── package.json
-    ├── scripts/build-ui.mjs
-    └── src/
-        ├── server.mjs
-        ├── wcl.mjs
-        ├── template.html
-        └── ui.js
+mythic_plus_coach_coordinator (LlmAgent · gemini-2.5-flash · PreloadMemoryTool + HITL tools)
+└── mythic_plus_coaching_pipeline (SequentialAgent)
+    ├── 1. log_ingestion_agent (LlmAgent · gemini-2.5-flash · WCL GraphQL v2 / Demo tools)
+    ├── 2. parallel_log_analysts (ParallelAgent · include_contents="none")
+    │   ├── triage_and_survivability_analyst (gemini-2.5-flash)
+    │   ├── cooldown_and_reference_analyst   (gemini-2.5-flash)
+    │   └── opener_and_gcd_analyst           (gemini-2.5-flash)
+    └── 3. coaching_review_loop (LoopAgent · max_iterations=2 · Self-Eval Gate)
+        ├── coaching_synthesizer_agent    (gemini-2.5-pro · output_schema=StructuredCoachingReport)
+        └── coaching_quality_critic_agent (gemini-2.5-pro · approve_coaching_draft exit_loop)
 ```
+
+**Production AgentOps Capabilities (local-first defaults, GCP-native upgrades):**
+- **Tool & Interface Design**: Typed verb-object ADK `FunctionTool`s + MCP tools with full Google-style docstrings, Pydantic v2 & Zod schemas, and structured recovery-hint errors (`ReflectAndRetryToolPlugin`).
+- **Context & Memory**: Dedicated coaching constitution (`mplus_coach/prompts.py`), `EventsCompactionConfig` + `ContextCacheConfig` + `ContextFilterPlugin`, persistent `DatabaseSessionService` (local SQLite default; Cloud SQL / `VertexAiSessionService` in GCP), and non-blocking async memory consolidation via `asyncio.create_task` in `after_agent_callback` (`SqliteCoachingMemoryService` locally / `VertexAiMemoryBankService` in GCP).
+- **Orchestration & Safety**: `SequentialAgent` + `ParallelAgent` + generator-critic `LoopAgent`, strategic Flash/Pro model routing, `GuardrailPolicyPlugin` (prompt-injection blocking, Model Armor hook, WCL allow-lists) + Gemini `SafetySetting`, and Human-in-the-Loop confirmation gates (`require_confirmation=True` / `request_confirmation`) on destructive or file-writing actions.
+- **Observability & Privacy**: Structured JSON logging (`JsonLogFormatter` locally / Cloud Logging in GCP), correlated Intent-vs-Outcome tool telemetry (`ObservabilityIntentOutcomePlugin`), OpenTelemetry tracing (`CloudTraceSpanExporter` + `AdkApp(enable_tracing=True)`), and active PII/secret redaction (deterministic local scrubber + Cloud DLP `deidentify_content`).
+- **Evals & IaC**: Golden ADK evaluation suite (`evals/mplus_coach.evalset.json` + `evals/test_config.json`), Terraform GCP stack (`terraform/`), `Dockerfile`, `cloudbuild.yaml`, and GitHub Actions CI (`.github/workflows/ci.yml`).
 
 ---
 
-## 1. Install the Coaching Skill
+## Quickstart for Local Use (No GCP Project Required)
 
-Copy the `mplus-wcl-coach/` folder into your AI harness's skills directory:
+Choose whichever local workflow fits how you want to run `mplus-coach`:
+
+### Option 1: Local ADK Agent (Web UI or CLI) — Recommended
+Runs locally using your `GOOGLE_API_KEY`, persistent local SQLite (`data/mplus_coach_sessions.db` + `data/mplus_coach_memory.db`), and automatic synthetic Mythic+ demo logs if `WCL_CLIENT_ID` / `WCL_CLIENT_SECRET` are omitted:
+
+```bash
+git clone https://github.com/BenjaminMatten/mplus-coach.git
+cd mplus-coach
+
+# Create a virtualenv and install local dependencies (no GCP SDK needed locally)
+python3 -m venv .venv && source .venv/bin/activate
+pip install -e ".[dev]"
+
+# Configure your Gemini API key (WCL_CLIENT_ID / WCL_CLIENT_SECRET are optional!)
+cp .env.example .env
+# Edit .env and set GOOGLE_API_KEY=...
+
+# Launch the interactive ADK Web UI (persisted in local SQLite):
+adk web --session_service_uri=sqlite+aiosqlite:///./data/mplus_coach_sessions.db .
+
+# Or run directly in your terminal:
+mplus-coach
+```
+
+Try this prompt immediately (works offline with built-in demo logs even without WCL credentials):
+> `Coach Kaldor (Frost Mage) in Priory +16 using report DEMO1234567890AB fight 4 and compare against REF1234567890XYZ fight 2.`
+
+### Option 2: Portable Coaching Skill (`mplus-wcl-coach/`)
+Copy the `mplus-wcl-coach/` folder (or download [downloads/mplus-wcl-coach-portable.zip](downloads/mplus-wcl-coach-portable.zip)) directly into your AI coding harness:
 
 | Harness | Global Skills Path | Project Skills Path |
 | --- | --- | --- |
@@ -51,39 +69,7 @@ Copy the `mplus-wcl-coach/` folder into your AI harness's skills directory:
 | **Cursor** | `~/.cursor/skills/mplus-wcl-coach/` | `.cursor/skills/mplus-wcl-coach/` |
 | **Google Antigravity** | `~/.gemini/config/skills/mplus-wcl-coach/` | `.agents/skills/mplus-wcl-coach/` |
 
-### What the Skill Coaches
-- **Triage & Health Check:** Overall vs. boss DPS, active combat time, deaths, interrupts, and external buffs (e.g. Power Infusion).
-- **Side-by-Side Reference Comparison:** Active-time-normalized CPM, spell share, and root-cause attribution (Volume/ABC vs. Buff Uptime vs. Burst Alignment vs. Route Variance).
-- **Cooldown, Hold & Consumable Economy:** Theoretical ceiling vs. actual casts, wasteful holds (> 20–30s), clipped sends on dying packs, trinket/potion/Lust alignment, and a dungeon-specific rule of thumb.
-- **Boss Opener & GCD Gap Audit:** First 15–20s sequencing, canceled casts, GCD gaps > 1.7s, and a clean 12-global opener.
-- **Role-Safe Tank Optimization:** Checks Deaths and Damage Taken before recommending offensive globals.
-- **Next-Key Coaching Card:** Strictly capped at 3 high-ROI changes with exact Trigger, Habit, and Warcraft Logs verification metric.
-
----
-
-## 2. Connect Warcraft Logs MCP
-
-1. Create a free Warcraft Logs API v2 client at <https://www.warcraftlogs.com/api/clients/> to obtain `WCL_CLIENT_ID` and `WCL_CLIENT_SECRET`.
-2. Add `warcraftlogs-mcp@latest` to your harness's MCP configuration (e.g. `mcp_config.json`, `.mcp.json`, or `claude_desktop_config.json`):
-
-```json
-{
-  "mcpServers": {
-    "warcraftlogs": {
-      "command": "npx",
-      "args": ["-y", "warcraftlogs-mcp@latest"],
-      "env": {
-        "WCL_CLIENT_ID": "<YOUR_CLIENT_ID>",
-        "WCL_CLIENT_SECRET": "<YOUR_CLIENT_SECRET>"
-      }
-    }
-  }
-}
-```
-
-### Troubleshooting `structuredContent`
-`warcraftlogs-mcp@latest` returns its payload in MCP's `structuredContent` field. If your harness's MCP client only passes standard `content` text blocks to the model (returning `"Structured Warcraft Logs evidence is available in structuredContent."`), launch it through the included zero-dependency wrapper:
-
+Optionally connect Warcraft Logs MCP (`warcraftlogs-mcp@latest`, or via `scripts/warcraftlogs-mcp-wrapper.mjs` if your client ignores `structuredContent`):
 ```json
 {
   "mcpServers": {
@@ -99,33 +85,98 @@ Copy the `mplus-wcl-coach/` folder into your AI harness's skills directory:
 }
 ```
 
----
-
-## 3. Build or Run the Interactive M+ Coach UI
-
-### Option A: Build for Any Harness (Claude Code, Cursor, Codex, OpenCode, etc.)
-Paste **[UI_BUILDER_PROMPT.md](UI_BUILDER_PROMPT.md)** into your coding agent. It automatically adapts to build either:
-- A native **MCP App** (`ui://` single-file side-pane / sidebar UI), or
-- A standalone **`localhost` web dashboard** with a 1-click **Copy `/mplus-wcl-coach` Prompt** button.
-
-### Option B: Run the Included Reference MCP App (`mplus-coach-app/`)
+### Option 3: Interactive MCP App Side-Pane UI (`mplus-coach-app/`)
 ```bash
 cd mplus-coach-app
 npm install
 npm run build:ui
 ```
-Then add `mplus-coach-ui` to your MCP config:
-```json
-{
-  "mcpServers": {
-    "mplus-coach-ui": {
-      "command": "node",
-      "args": ["/absolute/path/to/mplus-coach-app/src/server.mjs"],
-      "env": {
-        "WCL_CLIENT_ID": "<YOUR_CLIENT_ID>",
-        "WCL_CLIENT_SECRET": "<YOUR_CLIENT_SECRET>"
-      }
-    }
-  }
-}
+Register `mplus-coach-app/src/server.mjs` in your MCP config (or paste [UI_BUILDER_PROMPT.md](UI_BUILDER_PROMPT.md) into any harness).
+
+---
+
+## Testing & Automated Evaluation
+
+```bash
+# Run unit & ADK integration tests
+pytest -v
+
+# Run the deterministic offline golden eval suite (no API key needed)
+python3 evals/run_evals.py --mode=offline
+
+# Run live ADK golden evaluations against Gemini with thresholds (evals/test_config.json)
+adk eval mplus_coach evals/mplus_coach.evalset.json --config_file_path=evals/test_config.json
+```
+
+---
+
+## Enterprise GCP Deployment (Optional)
+
+When you are ready to deploy with Cloud SQL sessions, Secret Manager, Cloud Logging, Cloud Trace, Cloud DLP, and Model Armor:
+
+```bash
+# Install optional GCP enterprise extras
+pip install -e ".[gcp]"
+
+# 1. Provision GCP infrastructure (APIs, IAM SA, Artifact Registry, Secret Manager, Cloud SQL, Cloud Run)
+cd terraform
+terraform init
+terraform apply \
+  -var="project_id=${GOOGLE_CLOUD_PROJECT}" \
+  -var="region=${GOOGLE_CLOUD_LOCATION:-us-central1}" \
+  -var="container_image=${GOOGLE_CLOUD_LOCATION:-us-central1}-docker.pkg.dev/${GOOGLE_CLOUD_PROJECT}/mplus-coach/mplus-coach:latest"
+
+# 2. Or deploy directly via ADK CLI / Google Agents CLI with Cloud Trace enabled:
+adk deploy agent_engine \
+  --project="${GOOGLE_CLOUD_PROJECT}" \
+  --region="${GOOGLE_CLOUD_LOCATION:-us-central1}" \
+  --display_name="Mythic+ Warcraft Logs Coach" \
+  --trace_to_cloud \
+  mplus_coach
+
+# Or deploy to Cloud Run with built-in UI & tracing:
+adk deploy cloud_run \
+  --project="${GOOGLE_CLOUD_PROJECT}" \
+  --region="${GOOGLE_CLOUD_LOCATION:-us-central1}" \
+  --service_name="mplus-coach" \
+  --trace_to_cloud \
+  --with_ui \
+  mplus_coach
+```
+
+You can also trigger automated CI/CD builds and Cloud Run deployments via `gcloud builds submit --config=cloudbuild.yaml .` (or scaffold extensions using `google-agents-cli` / Agent Starter Pack).
+
+---
+
+## Repository Structure
+
+```text
+mplus-coach/
+├── agent.py                                # Root ADK entry point re-exporting app & root_agent
+├── pyproject.toml                          # Python package & local/gcp/dev extras
+├── .env.example                            # Safe environment template (never commit .env)
+├── Makefile                                # 1-command local dev, evals, and GCP deploy targets
+├── Dockerfile                              # Non-root production container for Cloud Run
+├── cloudbuild.yaml                         # Cloud Build CI/CD pipeline
+├── .github/workflows/ci.yml                # GitHub Actions CI (tests, evals, MCP build, Terraform)
+├── mplus_coach/                            # Root-level ADK Multi-Agent Python package
+│   ├── agent.py                            # Coordinator + Sequential + Parallel + Critic Loop App
+│   ├── config.py                           # Model routing + Secret Manager / local .env loader
+│   ├── schemas.py                          # Strict Pydantic v2 input/output & CoachingReport schemas
+│   ├── prompts.py                          # System-instruction constitution & specialist prompts
+│   ├── tools.py                            # 10 verb-object ADK tools + guided errors + HITL gates
+│   ├── plugins.py                          # GuardrailPolicyPlugin & ObservabilityIntentOutcomePlugin
+│   ├── memory.py                           # Persistent Database/Vertex sessions + async memory
+│   ├── pii_redaction.py                    # Local deterministic scrubber + Cloud DLP deidentify_content
+│   ├── telemetry.py                        # Structured JSON logging + OpenTelemetry Cloud Trace
+│   ├── wcl_client.py                       # Async WCL GraphQL v2 client + offline demo fixtures
+│   ├── server.py                           # FastAPI API + Vertex AI Agent Engine AdkApp
+│   └── cli.py                              # Easy local interactive CLI (`mplus-coach`)
+├── evals/                                  # Golden ADK EvalSet, thresholds & offline/live runner
+├── tests/                                  # Unit & ADK integration test suites
+├── terraform/                              # GCP Infrastructure as Code (Cloud Run, Cloud SQL, Secrets, IAM)
+├── mplus-wcl-coach/                        # Portable Agent Skill (SKILL.md + rubrics + ingestion guide)
+├── mplus-coach-app/                        # Interactive MCP App UI (Node.js + Zod + esbuild)
+├── scripts/warcraftlogs-mcp-wrapper.mjs    # Optional stdio wrapper for structuredContent MCP clients
+└── UI_BUILDER_PROMPT.md                    # Prompt to recreate the M+ Coach UI in any harness
 ```
