@@ -1,0 +1,46 @@
+steps:
+  - name: "python:3.12-slim"
+    id: "unit-tests-and-golden-evals"
+    entrypoint: "bash"
+    args:
+      - "-ceu"
+      - |
+        pip install --no-cache-dir -e ".[dev]"
+        ruff check mplus_coach evals tests
+        pytest -v
+        python3 evals/run_evals.py --mode=offline
+
+  - name: "gcr.io/cloud-builders/docker"
+    id: "build-container"
+    args:
+      - "build"
+      - "-t"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_SERVICE_NAME}/${_SERVICE_NAME}:${SHORT_SHA}"
+      - "."
+
+  - name: "gcr.io/cloud-builders/docker"
+    id: "push-container"
+    args:
+      - "push"
+      - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_SERVICE_NAME}/${_SERVICE_NAME}:${SHORT_SHA}"
+
+  - name: "gcr.io/google.com/cloudsdktool/cloud-sdk"
+    id: "deploy-cloud-run"
+    entrypoint: "gcloud"
+    args:
+      - "run"
+      - "deploy"
+      - "${_SERVICE_NAME}"
+      - "--image=${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_SERVICE_NAME}/${_SERVICE_NAME}:${SHORT_SHA}"
+      - "--region=${_REGION}"
+      - "--platform=managed"
+      - "--service-account=${_SERVICE_NAME}-sa@${PROJECT_ID}.iam.gserviceaccount.com"
+      - "--set-env-vars=GOOGLE_GENAI_USE_VERTEXAI=TRUE,GOOGLE_CLOUD_PROJECT=${PROJECT_ID},GOOGLE_CLOUD_LOCATION=${_REGION},ENABLE_CLOUD_LOGGING=TRUE,ENABLE_CLOUD_TRACE=TRUE,ENABLE_CLOUD_DLP=TRUE,USE_SECRET_MANAGER=TRUE,GOOGLE_CLOUD_AGENT_ENGINE_ENABLE_TELEMETRY=TRUE"
+      - "--set-secrets=WCL_CLIENT_ID=wcl-client-id:latest,WCL_CLIENT_SECRET=wcl-client-secret:latest,SESSION_DB_URL=mplus-session-db-url:latest"
+
+substitutions:
+  _REGION: "us-central1"
+  _SERVICE_NAME: "mplus-coach"
+
+images:
+  - "${_REGION}-docker.pkg.dev/${PROJECT_ID}/${_SERVICE_NAME}/${_SERVICE_NAME}:${SHORT_SHA}"

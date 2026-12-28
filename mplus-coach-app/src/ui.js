@@ -691,8 +691,11 @@ async function selectCharacter(key) {
 }
 
 async function removeCharacter(key) {
+  if (!window.confirm(`Remove tracked character "${key}" from M+ Coach?`)) {
+    return;
+  }
   try {
-    const data = await callTool("wcl_remove_character", { key });
+    const data = await callTool("wcl_remove_character", { key, confirmed: true });
     if (data.state) savedState = data.state;
     selectedKey = null;
     loadedRoster = null;

@@ -1,0 +1,61 @@
+name: CI — AgentOps Tests, Golden Evals & IaC Validation
+
+on:
+  push:
+    branches: ["main", "feat/*"]
+  pull_request:
+
+jobs:
+  python-agent-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install package & dev dependencies
+        run: pip install -e ".[dev]"
+
+      - name: Lint & syntax check
+        run: |
+          ruff check mplus_coach evals tests
+          python3 -m compileall -q mplus_coach evals tests agent.py
+
+      - name: Run unit & ADK integration tests
+        run: pytest -v
+
+      - name: Run offline golden evaluation suite
+        run: python3 evals/run_evals.py --mode=offline
+
+  mcp-app-ci:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Build and syntax-check MCP App UI
+        working-directory: mplus-coach-app
+        run: |
+          npm install
+          npm run build:ui
+          node --check src/server.mjs
+          node --check src/wcl.mjs
+
+  terraform-validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: hashicorp/setup-terraform@v3
+
+      - name: Terraform format & validate
+        working-directory: terraform
+        run: |
+          terraform fmt -check
+          terraform init -backend=false
+          terraform validate
